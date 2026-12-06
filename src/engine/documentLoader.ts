@@ -5,8 +5,14 @@ import type { LoadedDocument } from '../types';
 // Worker bundlé localement pour un fonctionnement 100 % hors-ligne sans CDN
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
-// Cache des PDFDocumentProxy en mémoire pour une prévisualisation fluide multi-pages
-const pdfProxyCache = new Map<string, pdfjsLib.PDFDocumentProxy>();
+// Cache des PDFDocumentProxy + loadingTask en mémoire pour une prévisualisation fluide multi-pages
+const pdfProxyCache = new Map<
+  string,
+  {
+    loadingTask: pdfjsLib.PDFDocumentLoadingTask;
+    proxy: pdfjsLib.PDFDocumentProxy;
+  }
+>();
 
 export function isHeicFile(file: File): boolean {
   const lowerName = file.name.toLowerCase();
@@ -75,15 +81,16 @@ export async function getPdfProxy(
   pdfBytes: Uint8Array,
 ): Promise<pdfjsLib.PDFDocumentProxy> {
   const existing = pdfProxyCache.get(docId);
-  if (existing) return existing;
+  if (existing) return existing.proxy;
 
   // Toujours passer une copie (.slice()) car pdf.js transfère le buffer au Web Worker
   const loadingTask = pdfjsLib.getDocument({
     data: pdfBytes.slice(),
     useWorkerFetch: false,
+    enableXfa: false,
   });
   const proxy = await loadingTask.promise;
-  pdfProxyCache.set(docId, proxy);
+  pdfProxyCache.set(docId, { loadingTask, proxy });
   return proxy;
 }
 
@@ -91,9 +98,9 @@ export function disposeLoadedDocument(doc: LoadedDocument): void {
   if (doc.objectUrl) {
     URL.revokeObjectURL(doc.objectUrl);
   }
-  const proxy = pdfProxyCache.get(doc.id);
-  if (proxy) {
-    void proxy.destroy();
+  const entry = pdfProxyCache.get(doc.id);
+  if (entry) {
+    void entry.loadingTask.destroy();
     pdfProxyCache.delete(doc.id);
   }
 }

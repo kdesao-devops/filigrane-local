@@ -12,7 +12,7 @@
     "heic2any": "^0.0.4",
     "lucide-react": "^0.511.0",
     "pdf-lib": "^1.17.1",
-    "pdfjs-dist": "^5.3.31",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
