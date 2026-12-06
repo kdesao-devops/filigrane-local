@@ -1,0 +1,10 @@
+node_modules
+dist
+dist-ssr
+*.local
+.DS_Store
+
+# Protéger les documents personnels de test contre un push accidentel
+permis*.pdf
+*.heic
+*.HEIC

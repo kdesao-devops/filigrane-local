@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Fond bleu marine profond -->
+  <rect width="512" height="512" rx="112" fill="#0d2e73"/>
+  <!-- Accent subtil en coin supérieur gauche -->
+  <circle cx="96" cy="96" r="240" fill="#1d4ed8" fill-opacity="0.35"/>
+
+  <!-- Feuille de document -->
+  <rect x="128" y="92" width="248" height="320" rx="28" fill="#ffffff"/>
+
+  <!-- Lignes de contenu subtiles -->
+  <rect x="164" y="140" width="120" height="16" rx="8" fill="#cbd5e1"/>
+  <rect x="164" y="176" width="176" height="12" rx="6" fill="#e2e8f0"/>
+  <rect x="164" y="202" width="154" height="12" rx="6" fill="#e2e8f0"/>
+  <rect x="164" y="242" width="176" height="12" rx="6" fill="#e2e8f0"/>
+  <rect x="164" y="268" width="136" height="12" rx="6" fill="#e2e8f0"/>
+  <rect x="164" y="308" width="166" height="12" rx="6" fill="#e2e8f0"/>
+  <rect x="164" y="334" width="110" height="12" rx="6" fill="#e2e8f0"/>
+
+  <!-- Bandes diagonales de filigrane confinées à la page -->
+  <g stroke="#0d2e73" stroke-opacity="0.34" stroke-width="14" stroke-linecap="round">
+    <line x1="152" y1="214" x2="294" y2="132"/>
+    <line x1="152" y1="286" x2="352" y2="170"/>
+    <line x1="152" y1="358" x2="352" y2="242"/>
+    <line x1="216" y1="392" x2="352" y2="314"/>
+  </g>
+
+  <!-- Badge bouclier en bas à droite -->
+  <circle cx="364" cy="364" r="70" fill="#0d2e73" stroke="#ffffff" stroke-width="14"/>
+  <path d="M364 320 L398 335 V364 C398 386 383 403 364 410 C345 403 330 386 330 364 V335 Z" fill="none" stroke="#ffffff" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M349 364 L360 375 L381 352" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
