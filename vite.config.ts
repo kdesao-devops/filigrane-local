@@ -23,10 +23,19 @@ function strictProductionCspPlugin(): Plugin {
     name: 'strict-production-csp',
     apply: 'build',
     transformIndexHtml(html) {
-      return html.replace(
-        '<meta charset="UTF-8" />',
-        `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${PRODUCTION_CSP}" />`,
-      );
+      return {
+        html,
+        tags: [
+          {
+            tag: 'meta',
+            attrs: {
+              'http-equiv': 'Content-Security-Policy',
+              content: PRODUCTION_CSP,
+            },
+            injectTo: 'head-prepend',
+          },
+        ],
+      };
     },
   };
 }

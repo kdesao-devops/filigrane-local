@@ -66,27 +66,29 @@ function resolveImageMimeAndExt(doc: LoadedDocument, format: WatermarkSettings['
   return IMAGE_FORMATS.jpeg;
 }
 
-const sanitizeWinAnsiText = (input: string) =>
+const normalizeWinAnsiText = (input: string) =>
   input
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201C\u201D]/g, '"')
     .replace(/[\u2013\u2014]/g, '-')
-    .replace(/\u00A0/g, ' ')
-    .replace(/[^\x20-\x7E\xA0-\xFF\u2022\u20AC\u0152\u0153\u0178]/g, '');
+    .replace(/\u00A0/g, ' ');
+
+const WIN_ANSI_UNSUPPORTED_RE = /[^\x20-\x7E\xA0-\xFF\u2022\u20AC\u0152\u0153\u0178]/g;
 
 async function exportVectorPdf(doc: LoadedDocument, settings: WatermarkSettings): Promise<Uint8Array> {
   if (!doc.pdfBytes) throw new Error('Données PDF manquantes.');
   const rawText = assertEffectiveWatermarkText(settings);
-  const text = sanitizeWinAnsiText(rawText).trim();
-  if (!text) {
+  const normalized = normalizeWinAnsiText(rawText).trim();
+  const text = normalized.replace(WIN_ANSI_UNSUPPORTED_RE, '').trim();
+  if (!text || normalized.replace(/\s+/g, '') !== text.replace(/\s+/g, '')) {
     throw new Error(
-      'Le texte du filigrane contient uniquement des caractères non pris en charge en PDF vectoriel. Activez « Aplatir le PDF ».',
+      'Le texte du filigrane contient des caractères non pris en charge en PDF vectoriel. Activez « Aplatir le PDF ».',
     );
   }
 
-  let pdfDoc: PDFDocument;
+  let srcPdf: PDFDocument;
   try {
-    pdfDoc = await PDFDocument.load(doc.pdfBytes.slice());
+    srcPdf = await PDFDocument.load(doc.pdfBytes.slice());
   } catch (err) {
     if (err instanceof Error && /encrypt/i.test(err.message)) {
       throw new Error(
@@ -95,20 +97,44 @@ async function exportVectorPdf(doc: LoadedDocument, settings: WatermarkSettings)
     }
     throw err;
   }
+
+  // Supprimer les métadonnées et contenus actifs par page avant la copie
+  for (const srcPage of srcPdf.getPages()) {
+    srcPage.node.delete(PDFName.of('Metadata'));
+    srcPage.node.delete(PDFName.of('AA'));
+    srcPage.node.delete(PDFName.of('Annots'));
+  }
+
+  // Reconstruire un PDF propre afin d'éliminer les objets indirects orphelins
+  // (flux XMP, /Names/JavaScript, /EmbeddedFiles, /AcroForm, /OpenAction, /Info d'origine)
+  const pdfDoc = await PDFDocument.create();
+  const copiedPages = await pdfDoc.copyPages(srcPdf, srcPdf.getPageIndices());
+  for (const copiedPage of copiedPages) {
+    copiedPage.node.delete(PDFName.of('Annots'));
+    pdfDoc.addPage(copiedPage);
+  }
+
   const regular = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const bold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   const fontFor = (w: number) => (w >= 600 ? bold : regular);
   const gray = (t: number) => rgb(t / 255, t / 255, t / 255);
 
-  const angleRad = (settings.angle * Math.PI) / 180;
-  const [cos, sin] = [Math.cos(angleRad), Math.sin(angleRad)];
-
   for (const page of pdfDoc.getPages()) {
-    const { width, height } = page.getSize();
-    const { waves, words } = buildWatermarkLayout(width, height, text, settings, (str, size, w) =>
-      fontFor(w).widthOfTextAtSize(str, size),
+    const box = page.getCropBox();
+    const { x: boxX, y: boxY, width, height } = box;
+    const pageRotation = ((page.getRotation().angle % 360) + 360) % 360;
+    const effectiveAngle = settings.angle + pageRotation;
+    const angleRad = (effectiveAngle * Math.PI) / 180;
+    const [cos, sin] = [Math.cos(angleRad), Math.sin(angleRad)];
+
+    const { waves, words } = buildWatermarkLayout(
+      width,
+      height,
+      text,
+      { ...settings, angle: effectiveAngle },
+      (str, size, w) => fontFor(w).widthOfTextAtSize(str, size),
     );
-    const toPage = (x: number, y: number): [number, number] => [
+    const toBox = (x: number, y: number): [number, number] => [
       width / 2 + x * cos + y * sin,
       height / 2 - x * sin + y * cos,
     ];
@@ -116,13 +142,13 @@ async function exportVectorPdf(doc: LoadedDocument, settings: WatermarkSettings)
     for (const wave of waves) {
       const path = wave.points
         .map(([x, y], i) => {
-          const [px, py] = toPage(x, y);
+          const [px, py] = toBox(x, y);
           return `${i === 0 ? 'M' : 'L'}${px.toFixed(2)} ${py.toFixed(2)}`;
         })
         .join(' ');
       page.drawSvgPath(path, {
-        x: 0,
-        y: height,
+        x: boxX,
+        y: boxY + height,
         borderColor: gray(wave.isLight ? 216 : 38),
         borderWidth: wave.lineWidth,
         borderOpacity: wave.alpha,
@@ -134,16 +160,16 @@ async function exportVectorPdf(doc: LoadedDocument, settings: WatermarkSettings)
       const [wCos, wSin] = [Math.cos(word.angleRad), Math.sin(word.angleRad)];
       const draw = (dx: number, dy: number, color: ReturnType<typeof rgb>, opacity: number, blendMode: BlendMode) => {
         const [ox, oy] = [dx - word.width / 2, dy + word.fontSize * 0.35];
-        const [px, py] = toPage(word.x + ox * wCos - oy * wSin, word.y + ox * wSin + oy * wCos);
+        const [px, py] = toBox(word.x + ox * wCos - oy * wSin, word.y + ox * wSin + oy * wCos);
         page.drawText(word.text, {
-          x: px,
-          y: height - py,
+          x: boxX + px,
+          y: boxY + height - py,
           size: word.fontSize,
           font: fontFor(word.fontWeight),
           color,
           opacity,
           blendMode,
-          rotate: degrees(settings.angle - (word.angleRad * 180) / Math.PI),
+          rotate: degrees(effectiveAngle - (word.angleRad * 180) / Math.PI),
         });
       };
 
@@ -153,16 +179,12 @@ async function exportVectorPdf(doc: LoadedDocument, settings: WatermarkSettings)
     }
   }
 
-  // Nettoyer les métadonnées d'origine, flux XMP et actions automatiques
   pdfDoc.setTitle('');
   pdfDoc.setAuthor('');
   pdfDoc.setSubject('');
   pdfDoc.setKeywords([]);
   pdfDoc.setProducer('Filigrane Local');
   pdfDoc.setCreator('Filigrane Local');
-  pdfDoc.catalog.delete(PDFName.of('Metadata'));
-  pdfDoc.catalog.delete(PDFName.of('OpenAction'));
-  pdfDoc.catalog.delete(PDFName.of('AA'));
   return pdfDoc.save();
 }
 

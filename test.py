@@ -1,6 +1,10 @@
 # /// script
 # dependencies = ["pymupdf"]
 # ///
+# AVERTISSEMENT SÉCURITÉ : prototype historique non durci.
+# Ce script ajoute un filigrane vectoriel facilement supprimable avec un éditeur PDF
+# et ne nettoie pas les métadonnées (EXIF/XMP/Info). Utilisez la PWA Filigrane Local
+# avec l'option « Aplatir le PDF » pour protéger de vrais justificatifs.
 
 import math
 import os

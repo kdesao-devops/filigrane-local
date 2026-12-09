@@ -30,8 +30,8 @@ npm run preview
 
 Comme l’application est purement statique (aucun backend), vous pouvez l’héberger gratuitement en 2 minutes :
 
-- **Netlify Drop** : glissez simplement le dossier `dist/` sur [app.netlify.com/drop](https://app.netlify.com/drop) — vous obtenez immédiatement une URL HTTPS partageable.
-- **Cloudflare Pages / GitHub Pages** : poussez ce dépôt (`.gitignore` exclut déjà `permis*.pdf` pour protéger vos documents de test) et déployez le dossier `dist/`.
+- **Netlify Drop / Cloudflare Pages (recommandé)** : déposez le dossier `dist/` sur [app.netlify.com/drop](https://app.netlify.com/drop) ou connectez le dépôt sur Cloudflare Pages — les en-têtes de sécurité HTTP définis dans `public/_headers` (`frame-ancestors 'none'`, `X-Frame-Options`, `COOP`, `CORP`, `Permissions-Policy`) y sont appliqués nativement.
+- **GitHub Pages** : poussez ce dépôt (`.gitignore` exclut `data/` ainsi que `permis*.pdf` pour protéger vos documents personnels de test) et déployez le dossier `dist/`. Note : GitHub Pages n’applique pas `public/_headers` ; la protection repose alors sur la balise `<meta http-equiv="Content-Security-Policy">` et le garde-fou anti-iframe côté client.
 
 Une fois le lien ouvert sur l’appareil :
 - **iPhone / iPad (Safari)** : *Partager* → *Sur l’écran d’accueil* → *Ajouter*.

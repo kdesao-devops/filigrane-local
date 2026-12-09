@@ -5,6 +5,7 @@ dist-ssr
 .DS_Store
 
 # Protéger les documents personnels de test contre un push accidentel
+data/
 permis*.pdf
 *.heic
 *.HEIC

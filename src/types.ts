@@ -90,3 +90,17 @@ export function sanitizeSettings(raw: unknown): WatermarkSettings {
     jpegQuality: clampNumber(obj.jpegQuality, 0.65, 0.98, DEFAULT_SETTINGS.jpegQuality),
   };
 }
+
+/** Exclut le texte libre (potentiellement nominatif / PII) avant persistance dans localStorage. */
+export function stripSensitiveSettingsForStorage(
+  settings: WatermarkSettings,
+): Omit<WatermarkSettings, 'text'> {
+  const { text: _omitted, ...safePrefs } = settings;
+  return safePrefs;
+}
+
+/** Charge les préférences persistées en ignorant tout ancien texte stocké dans localStorage. */
+export function sanitizePersistedSettings(raw: unknown): WatermarkSettings {
+  const clean = sanitizeSettings(raw);
+  return { ...clean, text: DEFAULT_SETTINGS.text };
+}

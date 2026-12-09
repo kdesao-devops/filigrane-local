@@ -4,7 +4,13 @@ import {
   Loader2, Lock, Share2, Shield, Smartphone, Trash2, Upload, WifiOff, X,
 } from 'lucide-react';
 import { registerSW } from 'virtual:pwa-register';
-import { DEFAULT_SETTINGS, sanitizeSettings, type LoadedDocument, type WatermarkSettings } from './types';
+import {
+  DEFAULT_SETTINGS,
+  sanitizePersistedSettings,
+  stripSensitiveSettingsForStorage,
+  type LoadedDocument,
+  type WatermarkSettings,
+} from './types';
 import { disposeLoadedDocument, loadDocumentFile } from './engine/documentLoader';
 import { getEffectiveWatermarkText } from './engine/watermark';
 import {
@@ -32,7 +38,7 @@ function loadSavedSettings(): WatermarkSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    return sanitizeSettings(JSON.parse(raw));
+    return sanitizePersistedSettings(JSON.parse(raw));
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -75,6 +81,7 @@ export function App() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
+  const loadSessionRef = useRef(0);
   const docsRef = useRef(docs);
   docsRef.current = docs;
 
@@ -85,7 +92,9 @@ export function App() {
   const embeddedInFrame = useMemo(() => isEmbeddedInFrame(), []);
 
   useEffect(() => {
-    try { localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings)); } catch { /* quota */ }
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(stripSensitiveSettingsForStorage(settings)));
+    } catch { /* quota */ }
   }, [settings]);
 
   useEffect(() => {
@@ -124,6 +133,7 @@ export function App() {
       return;
     }
 
+    const session = loadSessionRef.current;
     setIsLoadingFiles(true);
     const loaded: LoadedDocument[] = [];
     const errors: string[] = [];
@@ -133,11 +143,23 @@ export function App() {
     }
 
     for (const file of filesToProcess) {
+      if (loadSessionRef.current !== session) break;
       try {
-        loaded.push(await loadDocumentFile(file));
+        const doc = await loadDocumentFile(file);
+        if (loadSessionRef.current !== session) {
+          disposeLoadedDocument(doc);
+          break;
+        }
+        loaded.push(doc);
       } catch (err) {
         errors.push(`${file.name} : ${err instanceof Error ? err.message : 'format non pris en charge'}`);
       }
+    }
+
+    if (loadSessionRef.current !== session) {
+      loaded.forEach(disposeLoadedDocument);
+      setIsLoadingFiles(false);
+      return;
     }
 
     if (loaded.length) {
@@ -154,20 +176,21 @@ export function App() {
   }
 
   function handleRemoveDoc(id: string) {
-    setDocs((prev) => {
-      const target = prev.find((d) => d.id === id);
-      if (target) disposeLoadedDocument(target);
-      const next = prev.filter((d) => d.id !== id);
-      if (activeDocId === id) {
-        setActiveDocId(next[0]?.id ?? null);
-        setCurrentPage(1);
-      }
-      return next;
-    });
+    const current = docsRef.current;
+    const target = current.find((d) => d.id === id);
+    if (target) disposeLoadedDocument(target);
+    const next = current.filter((d) => d.id !== id);
+    setDocs(next);
+    setPendingShareResult(null);
+    if (activeDocId === id) {
+      setActiveDocId(next[0]?.id ?? null);
+      setCurrentPage(1);
+    }
   }
 
   function handleClearAll() {
-    docs.forEach(disposeLoadedDocument);
+    loadSessionRef.current += 1;
+    docsRef.current.forEach(disposeLoadedDocument);
     setDocs([]);
     setActiveDocId(null);
     setPendingShareResult(null);
@@ -253,7 +276,7 @@ export function App() {
               </p>
               <a
                 className="btn-primary btn-lg"
-                href={typeof window !== 'undefined' ? window.location.href : './'}
+                href={typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : './'}
                 target="_top"
                 rel="noopener noreferrer"
               >

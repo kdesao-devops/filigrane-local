@@ -3,6 +3,8 @@ name: Déployer sur GitHub Pages
 on:
   push:
     branches: ['main']
+  pull_request:
+    branches: ['main']
   workflow_dispatch:
 
 permissions: {}
@@ -19,6 +21,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
 
       - name: Configurer Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -29,8 +33,11 @@ jobs:
       - name: Installer les dépendances
         run: npm ci
 
-      - name: Vérifier les vulnérabilités (dépendances de production)
-        run: npm audit --omit=dev --audit-level=high
+      - name: Vérifier les vulnérabilités (production >= moderate)
+        run: npm audit --omit=dev --audit-level=moderate
+
+      - name: Vérifier les vulnérabilités (build & Service Worker >= high)
+        run: npm audit --audit-level=high
 
       - name: Exécuter les tests
         run: npm test
@@ -39,14 +46,17 @@ jobs:
         run: npm run build
 
       - name: Configurer GitHub Pages
+        if: github.event_name != 'pull_request'
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
 
       - name: Préparer l'artefact Pages
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@56afc609e742e74e64f89d363b9f4e24ebc0ee10 # v3.0.1
         with:
           path: './dist'
 
   deploy:
+    if: github.event_name != 'pull_request'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

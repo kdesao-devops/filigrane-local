@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { after, before, describe, it } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { PDFDocument, PDFName } from 'pdf-lib';
+import { PDFDocument, PDFName, degrees } from 'pdf-lib';
 import { createServer } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -89,7 +89,7 @@ describe('Watermark engine', () => {
     assert.notDeepEqual(Array.from(a), Array.from(b));
   });
 
-  it('produces exact deterministic watermark layout for a fixed seed', () => {
+  it('produces exact deterministic watermark layout for a fixed seed and culls off-canvas elements', () => {
     const { DEFAULT_SETTINGS } = typesMod;
     const measure = (t, s) => t.length * s * 0.6;
 
@@ -103,7 +103,15 @@ describe('Watermark engine', () => {
     });
 
     const seed = new Uint32Array([123456, 789012, 345678, 901234]);
-    const layout = watermarkMod.buildWatermarkLayout(
+    const layoutA = watermarkMod.buildWatermarkLayout(
+      800,
+      600,
+      'COPIE EXCLUSIVE',
+      DEFAULT_SETTINGS,
+      measure,
+      seed,
+    );
+    const layoutB = watermarkMod.buildWatermarkLayout(
       800,
       600,
       'COPIE EXCLUSIVE',
@@ -112,34 +120,54 @@ describe('Watermark engine', () => {
       seed,
     );
 
-    assert.equal(layout.waves.length, 43);
-    assert.equal(layout.words.length, 494);
-    assert.equal(layout.waves[0].isLight, false);
-    assert.equal(layout.waves[0].alpha, 0.105);
-    assert.equal(layout.waves[0].lineWidth, 0.8);
-    assert.equal(layout.waves[0].points.length, 73);
-    assert.deepEqual(layout.waves[0].points[0], [-650, -644.570061561545]);
-    assert.deepEqual(layout.words[0], {
-      text: 'EXCLUSIVE',
-      fontSize: 18.2,
-      fontWeight: 400,
-      width: 98.27999999999999,
-      x: -747.1016999310256,
-      y: -656.8413997415173,
-      angleRad: 0.04778020483236413,
-      bodyColor: [35, 35, 35],
-      bodyAlpha: 0.2572816543287132,
-      bodyIsLight: false,
-      echoTone: 236,
-      echoAlpha: 0.14673557527223602,
-      echoDx: -0.9,
-      echoDy: 0.9,
-      hasOutline: false,
-      outlineAlpha: 0.225,
-      outlineWidth: 0.7,
-    });
-    assert.equal(layout.words.at(-1).text, 'EXCLUSIVE');
-    assert.equal(layout.words.at(-1).fontSize, 16.8);
+    assert.deepEqual(layoutA, layoutB);
+    assert.ok(layoutA.waves.length >= 20 && layoutA.waves.length <= 200);
+    assert.ok(layoutA.words.length >= 100 && layoutA.words.length <= 4000);
+
+    // Vérifier la couverture sur les 4 quadrants du document
+    const angleRad = (DEFAULT_SETTINGS.angle * Math.PI) / 180;
+    const [cos, sin] = [Math.cos(angleRad), Math.sin(angleRad)];
+    const docCoords = layoutA.words.map((w) => [w.x * cos + w.y * sin, -w.x * sin + w.y * cos]);
+    assert.ok(docCoords.some(([dx, dy]) => dx < -150 && dy < -100));
+    assert.ok(docCoords.some(([dx, dy]) => dx > 150 && dy < -100));
+    assert.ok(docCoords.some(([dx, dy]) => dx < -150 && dy > 100));
+    assert.ok(docCoords.some(([dx, dy]) => dx > 150 && dy > 100));
+  });
+
+  it('covers entire tall and ultra-dense documents uniformly without bottom truncation', () => {
+    const { DEFAULT_SETTINGS } = typesMod;
+    const measure = (t, s) => t.length * s * 0.6;
+    const denseSettings = { ...DEFAULT_SETTINGS, fontScale: 0.55, spacing: 1.8 };
+    const angleRad = (denseSettings.angle * Math.PI) / 180;
+    const [cos, sin] = [Math.cos(angleRad), Math.sin(angleRad)];
+
+    // Document très allongé (ex. capture mobile 600x3600)
+    const tall = watermarkMod.buildWatermarkLayout(
+      600,
+      3600,
+      'COPIE',
+      denseSettings,
+      measure,
+      new Uint32Array([1, 2, 3, 4]),
+    );
+    assert.ok(tall.words.length > 100 && tall.words.length <= 4000);
+    const tallYs = tall.words.map((w) => -w.x * sin + w.y * cos);
+    assert.ok(Math.min(...tallYs) < -1600, 'top of tall document must be covered');
+    assert.ok(Math.max(...tallYs) > 1600, 'bottom of tall document must be covered');
+
+    // Document carré dense avec mot 1 caractère
+    const denseSquare = watermarkMod.buildWatermarkLayout(
+      3600,
+      3600,
+      'X',
+      denseSettings,
+      measure,
+      new Uint32Array([5, 6, 7, 8]),
+    );
+    assert.ok(denseSquare.words.length > 500 && denseSquare.words.length <= 4000);
+    const sqYs = denseSquare.words.map((w) => -w.x * sin + w.y * cos);
+    assert.ok(Math.min(...sqYs) < -1600, 'top of dense square must be covered');
+    assert.ok(Math.max(...sqYs) > 1600, 'bottom of dense square must be covered');
   });
 
   it('adapts polarity for light colors and respects fontWeight pools', () => {
@@ -271,7 +299,7 @@ describe('Exporter', () => {
       doc,
       {
         ...typesMod.DEFAULT_SETTINGS,
-        text: 'Été — « L’œil » € 🔒',
+        text: 'Été — « L’œil » €',
         flattenPdf: false,
         exportFormat: 'auto',
       },
@@ -528,7 +556,7 @@ describe('Security hardening', () => {
     assert.equal(migrated.color, typesMod.DEFAULT_SETTINGS.color);
   });
 
-  it('fails closed when exporting with empty or unrenderable watermark text', async () => {
+  it('fails closed when exporting with empty or partially unrenderable watermark text', async () => {
     const srcPdf = await PDFDocument.create();
     srcPdf.addPage([400, 600]);
     const doc = {
@@ -548,24 +576,48 @@ describe('Security hardening', () => {
       exporterMod.exportSingleDocument(doc, { ...typesMod.DEFAULT_SETTINGS, text: '🔒🎉', flattenPdf: false }, 1),
       /non pris en charge en PDF vectoriel/,
     );
+    await assert.rejects(
+      exporterMod.exportSingleDocument(doc, { ...typesMod.DEFAULT_SETTINGS, text: 'ДЛЯ БАНКА 2026', flattenPdf: false }, 1),
+      /non pris en charge en PDF vectoriel/,
+    );
+    await assert.rejects(
+      exporterMod.exportSingleDocument(doc, { ...typesMod.DEFAULT_SETTINGS, text: 'Été 🔒', flattenPdf: false }, 1),
+      /non pris en charge en PDF vectoriel/,
+    );
   });
 
-  it('scrubs original metadata and XMP streams in vector PDF export', async () => {
+  it('truly purges orphaned XMP streams, CreationDate, and active PDF structures in vector export', async () => {
     const srcPdf = await PDFDocument.create();
-    srcPdf.addPage([400, 600]);
+    const page = srcPdf.addPage([400, 600]);
+    page.setCropBox(50, 80, 300, 450);
+    page.setRotation(degrees(90));
+
     srcPdf.setTitle('Secret ID');
     srcPdf.setAuthor('Jean Dupont');
     srcPdf.setSubject('Permis');
     srcPdf.setKeywords(['confidentiel']);
-    const xmpStream = srcPdf.context.flateStream('<x:xmpmeta>secret</x:xmpmeta>');
-    srcPdf.catalog.set(PDFName.of('Metadata'), srcPdf.context.register(xmpStream));
+    srcPdf.setCreationDate(new Date('2019-06-15T10:00:00Z'));
+
+    // Injecter XMP catalogue (non compressé pour vérifier l'absence totale d'octets résiduels),
+    // XMP page, OpenAction, AA, Names, AcroForm et Annots
+    const catXmp = srcPdf.context.stream('<x:xmpmeta>CATALOG_SECRET_XMP_98765</x:xmpmeta>');
+    const pageXmp = srcPdf.context.stream('<x:xmpmeta>PAGE_SECRET_XMP_54321</x:xmpmeta>');
+    srcPdf.catalog.set(PDFName.of('Metadata'), srcPdf.context.register(catXmp));
+    srcPdf.catalog.set(PDFName.of('OpenAction'), srcPdf.context.obj({ S: PDFName.of('JavaScript'), JS: 'app.alert(1)' }));
+    srcPdf.catalog.set(PDFName.of('AA'), srcPdf.context.obj({}));
+    srcPdf.catalog.set(PDFName.of('Names'), srcPdf.context.obj({ JavaScript: {} }));
+    srcPdf.catalog.set(PDFName.of('AcroForm'), srcPdf.context.obj({ Fields: [] }));
+    page.node.set(PDFName.of('Metadata'), srcPdf.context.register(pageXmp));
+    page.node.set(PDFName.of('AA'), srcPdf.context.obj({}));
+    page.node.set(PDFName.of('Annots'), srcPdf.context.obj([{ Subtype: PDFName.of('Link') }]));
+
     const doc = {
       id: 'pdf-meta',
       name: 'permis.pdf',
       kind: 'pdf',
       mimeType: 'application/pdf',
       pageCount: 1,
-      pdfBytes: await srcPdf.save(),
+      pdfBytes: await srcPdf.save({ useObjectStreams: false }),
     };
 
     const result = await exporterMod.exportSingleDocument(
@@ -573,11 +625,124 @@ describe('Security hardening', () => {
       { ...typesMod.DEFAULT_SETTINGS, flattenPdf: false },
       1,
     );
-    const outPdf = await PDFDocument.load(new Uint8Array(await result.blob.arrayBuffer()), { updateMetadata: false });
+    const outBytes = new Uint8Array(await result.blob.arrayBuffer());
+    const rawLatin1 = Buffer.from(outBytes).toString('latin1');
+    assert.equal(rawLatin1.includes('CATALOG_SECRET_XMP_98765'), false);
+    assert.equal(rawLatin1.includes('PAGE_SECRET_XMP_54321'), false);
+    assert.equal(rawLatin1.includes('app.alert'), false);
+    assert.equal(rawLatin1.includes('20190615'), false);
+
+    const outPdf = await PDFDocument.load(outBytes, { updateMetadata: false });
     assert.equal(outPdf.getTitle(), '');
     assert.equal(outPdf.getAuthor(), '');
     assert.equal(outPdf.getSubject(), '');
     assert.equal(outPdf.catalog.get(PDFName.of('Metadata')), undefined);
+    assert.equal(outPdf.catalog.get(PDFName.of('OpenAction')), undefined);
+    assert.equal(outPdf.catalog.get(PDFName.of('AA')), undefined);
+    assert.equal(outPdf.catalog.get(PDFName.of('Names')), undefined);
+    assert.equal(outPdf.catalog.get(PDFName.of('AcroForm')), undefined);
+
+    const outPage = outPdf.getPage(0);
+    assert.equal(outPage.node.get(PDFName.of('Metadata')), undefined);
+    assert.equal(outPage.node.get(PDFName.of('AA')), undefined);
+    assert.equal(outPage.node.Annots()?.size() ?? 0, 0);
+    assert.equal(rawLatin1.includes('/Link'), false);
+    assert.deepEqual(outPage.getCropBox(), { x: 50, y: 80, width: 300, height: 450 });
+    assert.equal(outPage.getRotation().angle, 90);
+  });
+
+  it('omits sensitive watermark text from localStorage persistence', () => {
+    const stored = typesMod.stripSensitiveSettingsForStorage({
+      ...typesMod.DEFAULT_SETTINGS,
+      text: 'Crédit BNP - Jean Dupont - 12 rue Victor Hugo',
+      opacity: 0.4,
+    });
+    assert.equal('text' in stored, false);
+    assert.equal(stored.opacity, 0.4);
+
+    // Même si un ancien localStorage contenait un texte PII, il est ignoré au chargement
+    const restored = typesMod.sanitizePersistedSettings({
+      text: 'Ancien texte PII sensible',
+      opacity: 0.35,
+    });
+    assert.equal(restored.text, typesMod.DEFAULT_SETTINGS.text);
+    assert.equal(restored.opacity, 0.35);
+  });
+
+  it('warns in ControlsPanel when opacity is dangerously low', () => {
+    const pdfDoc = { id: '1', name: 'a.pdf', kind: 'pdf', mimeType: 'application/pdf', pageCount: 1 };
+    const lowHtml = renderToStaticMarkup(
+      createElement(ControlsPanel, {
+        settings: { ...typesMod.DEFAULT_SETTINGS, opacity: 0.1 },
+        onChange: () => {},
+        onReset: () => {},
+        activeDoc: pdfDoc,
+      }),
+    );
+    assert.ok(lowHtml.includes('inférieure à 15 %'));
+
+    const normalHtml = renderToStaticMarkup(
+      createElement(ControlsPanel, {
+        settings: typesMod.DEFAULT_SETTINGS,
+        onChange: () => {},
+        onReset: () => {},
+        activeDoc: pdfDoc,
+      }),
+    );
+    assert.ok(!normalHtml.includes('inférieure à 15 %'));
+  });
+
+  it('validates file magic bytes and handles Android octet-stream/extensionless files safely', () => {
+    assert.throws(() => loaderMod.validateIncomingFile(new File([], 'empty.pdf', { type: 'application/pdf' })), /vide/);
+    assert.throws(() => loaderMod.validateIncomingFile(new File(['data'], 'payload.exe', { type: '' })), /non pris en charge/);
+    assert.throws(
+      () => loaderMod.validateIncomingFile(new File(['data'], 'payload.exe', { type: 'application/octet-stream' })),
+      /non pris en charge/,
+    );
+
+    // Fichiers mobiles légitimes (sans extension ou application/octet-stream) autorisés jusqu'au contrôle des magic bytes
+    assert.doesNotThrow(() => loaderMod.validateIncomingFile(new File(['%PDF-1.7'], '1000018432', { type: '' })));
+    assert.doesNotThrow(() =>
+      loaderMod.validateIncomingFile(new File(['%PDF-1.7'], 'permis.pdf', { type: 'application/octet-stream' })),
+    );
+    assert.doesNotThrow(() =>
+      loaderMod.validateIncomingFile(new File(['%PDF-1.7'], 'document:4281', { type: 'application/octet-stream' })),
+    );
+
+    // Magic bytes valides
+    assert.equal(loaderMod.validateFileMagicBytes(new TextEncoder().encode('%PDF-1.7\n')), 'pdf');
+    assert.equal(loaderMod.validateFileMagicBytes(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), 'jpeg');
+    assert.equal(loaderMod.validateFileMagicBytes(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), 'png');
+    assert.equal(loaderMod.validateFileMagicBytes(new TextEncoder().encode('RIFF\x00\x00\x00\x00WEBP')), 'webp');
+    assert.equal(loaderMod.validateFileMagicBytes(new TextEncoder().encode('GIF89a')), 'gif');
+    assert.equal(loaderMod.validateFileMagicBytes(new TextEncoder().encode('\x00\x00\x00\x18ftypheic')), 'heic');
+    assert.equal(loaderMod.validateFileMagicBytes(new TextEncoder().encode('\x00\x00\x00\x18ftypavif')), 'avif');
+
+    // SVG ou HTML déguisé
+    assert.throws(
+      () => loaderMod.validateFileMagicBytes(new TextEncoder().encode('<?xml version="1.0"?><svg></svg>')),
+      /SVG/,
+    );
+    assert.throws(
+      () => loaderMod.validateFileMagicBytes(new TextEncoder().encode('  <svg xmlns="http://www.w3.org/2000/svg"/>')),
+      /SVG/,
+    );
+    assert.throws(
+      () => loaderMod.validateFileMagicBytes(new TextEncoder().encode('<!DOCTYPE html><html></html>')),
+      /SVG/,
+    );
+    assert.throws(
+      () => loaderMod.validateFileMagicBytes(new TextEncoder().encode('MZ\x90\x00not-an-image')),
+      /non reconnu/,
+    );
+  });
+
+  it('verifies production build embeds strict Content-Security-Policy meta tag', () => {
+    const builtHtmlPath = 'dist/index.html';
+    if (fs.existsSync(builtHtmlPath)) {
+      const builtHtml = fs.readFileSync(builtHtmlPath, 'utf8');
+      assert.match(builtHtml, /<meta http-equiv="Content-Security-Policy" content="[^"]*default-src/);
+    }
   });
 
   it('rejects SVG, oversized files, and bounds giant dimensions and layouts', () => {

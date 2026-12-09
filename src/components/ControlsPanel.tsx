@@ -187,6 +187,12 @@ export function ControlsPanel({
               />
             ))}
 
+            {settings.opacity < 0.15 && (
+              <p className="subtle-footnote" role="alert">
+                Attention : une opacité inférieure à 15 % rend le filigrane très discret et plus facile à atténuer par réglage de contraste.
+              </p>
+            )}
+
             <div className="field-group">
               <div className="field-label-row">
                 <span>Épaisseur</span>
@@ -254,7 +260,7 @@ export function ControlsPanel({
             settings.opacity === DEFAULT_SETTINGS.opacity &&
             settings.angle === DEFAULT_SETTINGS.angle && (
               <p className="subtle-footnote">
-                Réglages calibrés d’après ton modèle original (bleu marine, 25 %, 30°).
+                Réglages par défaut équilibrés (noir, 25 %, 30°).
               </p>
             )}
         </div>

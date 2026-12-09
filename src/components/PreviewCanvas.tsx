@@ -6,6 +6,12 @@ import { drawWatermarkOnCanvas, generateCryptoSeed } from '../engine/watermark';
 
 const PREVIEW_MAX_DIM = 1500;
 
+function clearCanvas(canvas: HTMLCanvasElement | null) {
+  if (!canvas) return;
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
 export function PreviewCanvas({
   doc, currentPage, onPageChange, settings,
 }: {
@@ -23,11 +29,16 @@ export function PreviewCanvas({
     let cancelled = false;
     setRenderError(null);
 
+    function replaceBaseCanvas(next: HTMLCanvasElement) {
+      clearCanvas(baseCanvasRef.current);
+      baseCanvasRef.current = next;
+      setBaseReadyVersion((v) => v + 1);
+    }
+
     async function prepareBase() {
       try {
         if (doc.kind === 'image' && doc.image) {
-          baseCanvasRef.current = renderImageToCanvas(doc.image, PREVIEW_MAX_DIM);
-          setBaseReadyVersion((v) => v + 1);
+          replaceBaseCanvas(renderImageToCanvas(doc.image, PREVIEW_MAX_DIM));
           setIsRenderingPage(false);
           return;
         }
@@ -39,8 +50,9 @@ export function PreviewCanvas({
             maxDimension: PREVIEW_MAX_DIM,
           });
           if (!cancelled) {
-            baseCanvasRef.current = canvas;
-            setBaseReadyVersion((v) => v + 1);
+            replaceBaseCanvas(canvas);
+          } else {
+            clearCanvas(canvas);
           }
         }
       } catch (err) {
@@ -51,8 +63,19 @@ export function PreviewCanvas({
     }
 
     void prepareBase();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [doc, currentPage]);
+
+  useEffect(
+    () => () => {
+      clearCanvas(baseCanvasRef.current);
+      baseCanvasRef.current = null;
+      clearCanvas(displayCanvasRef.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     const base = baseCanvasRef.current;
