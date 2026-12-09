@@ -51,7 +51,7 @@ jobs:
 
       - name: Préparer l'artefact Pages
         if: github.event_name != 'pull_request'
-        uses: actions/upload-pages-artifact@56afc609e742e74e64f89d363b9f4e24ebc0ee10 # v3.0.1
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: './dist'
 
@@ -68,4 +68,4 @@ jobs:
     steps:
       - name: Déployer sur GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@d6db90164ac5bb49fa7fb09e1d9d97034c44e99f # v4.0.5
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
