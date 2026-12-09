@@ -2,30 +2,36 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { LoadedDocument } from '../types';
 
-// Worker bundlé localement pour un fonctionnement 100 % hors-ligne sans CDN
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
-// Cache des PDFDocumentProxy + loadingTask en mémoire pour une prévisualisation fluide multi-pages
 const pdfProxyCache = new Map<
   string,
-  {
-    loadingTask: pdfjsLib.PDFDocumentLoadingTask;
-    proxy: pdfjsLib.PDFDocumentProxy;
-  }
+  { loadingTask: pdfjsLib.PDFDocumentLoadingTask; proxy: pdfjsLib.PDFDocumentProxy }
 >();
 
-export function isHeicFile(file: File): boolean {
-  const lowerName = file.name.toLowerCase();
-  return (
-    file.type === 'image/heic' ||
-    file.type === 'image/heif' ||
-    lowerName.endsWith('.heic') ||
-    lowerName.endsWith('.heif')
-  );
-}
+export const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024;
+export const MAX_PDF_PAGES = 100;
+export const MAX_CANVAS_PIXELS = 16_777_216;
 
-export function isPdfFile(file: File): boolean {
-  return file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+export const isHeicFile = (file: File) =>
+  /image\/hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name);
+
+export const isPdfFile = (file: File) =>
+  file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+
+export const isSvgFile = (file: File) =>
+  /image\/svg\+xml/i.test(file.type) || /\.svgz?$/i.test(file.name);
+
+export function validateIncomingFile(file: File): void {
+  if (file.size > MAX_FILE_SIZE_BYTES) {
+    throw new Error('Fichier trop volumineux (limite : 50 Mo).');
+  }
+  if (isSvgFile(file)) {
+    throw new Error('Les fichiers SVG ne sont pas pris en charge pour des raisons de sécurité.');
+  }
+  if (file.type && !isPdfFile(file) && !isHeicFile(file) && !/^image\/(jpeg|jpg|png|webp|gif|avif|bmp)$/i.test(file.type)) {
+    throw new Error('Format de fichier non pris en charge.');
+  }
 }
 
 function loadImageElement(url: string): Promise<HTMLImageElement> {
@@ -33,57 +39,40 @@ function loadImageElement(url: string): Promise<HTMLImageElement> {
     const img = new Image();
     img.decoding = 'async';
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("Impossible de décoder cette image."));
+    img.onerror = () => reject(new Error('Impossible de décoder cette image.'));
     img.src = url;
   });
 }
 
-async function decodeImageFile(
-  file: File,
-): Promise<{ img: HTMLImageElement; objectUrl: string; mimeType: string }> {
+async function decodeImageFile(file: File) {
   const initialUrl = URL.createObjectURL(file);
   try {
-    // Safari (iOS/macOS) décode nativement les HEIC, Chrome/Firefox décodent JPEG/PNG/WebP/AVIF/GIF/BMP
-    const img = await loadImageElement(initialUrl);
     return {
-      img,
+      img: await loadImageElement(initialUrl),
       objectUrl: initialUrl,
       mimeType: file.type || 'image/jpeg',
     };
   } catch (err) {
     URL.revokeObjectURL(initialUrl);
+    if (!isHeicFile(file)) throw err;
 
-    if (isHeicFile(file)) {
-      // Conversion locale HEIC -> PNG via heic2any (chargé à la demande et bundlé hors-ligne)
-      const { default: heic2any } = await import('heic2any');
-      const converted = await heic2any({
-        blob: file,
-        toType: 'image/png',
-        quality: 0.95,
-      });
-      const blob = Array.isArray(converted) ? converted[0] : converted;
-      const convertedUrl = URL.createObjectURL(blob);
-      try {
-        const img = await loadImageElement(convertedUrl);
-        return { img, objectUrl: convertedUrl, mimeType: 'image/png' };
-      } catch {
-        URL.revokeObjectURL(convertedUrl);
-        throw new Error('Échec de la conversion du fichier HEIC.');
-      }
+    const { heicTo } = await import('heic-to/csp');
+    const converted = await heicTo({ blob: file, type: 'image/png' });
+    const convertedUrl = URL.createObjectURL(converted);
+    try {
+      return { img: await loadImageElement(convertedUrl), objectUrl: convertedUrl, mimeType: 'image/png' };
+    } catch {
+      URL.revokeObjectURL(convertedUrl);
+      throw new Error('Échec de la conversion du fichier HEIC.');
     }
-
-    throw err;
   }
 }
 
-export async function getPdfProxy(
-  docId: string,
-  pdfBytes: Uint8Array,
-): Promise<pdfjsLib.PDFDocumentProxy> {
+async function getPdfProxy(docId: string, pdfBytes: Uint8Array) {
   const existing = pdfProxyCache.get(docId);
   if (existing) return existing.proxy;
 
-  // Toujours passer une copie (.slice()) car pdf.js transfère le buffer au Web Worker
+  // Copie (.slice()) car pdf.js transfère le buffer au Web Worker
   const loadingTask = pdfjsLib.getDocument({
     data: pdfBytes.slice(),
     useWorkerFetch: false,
@@ -94,10 +83,22 @@ export async function getPdfProxy(
   return proxy;
 }
 
-export function disposeLoadedDocument(doc: LoadedDocument): void {
-  if (doc.objectUrl) {
-    URL.revokeObjectURL(doc.objectUrl);
+function createCanvas(width: number, height: number, fillWhite = false) {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width));
+  canvas.height = Math.max(1, Math.round(height));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Contexte Canvas 2D indisponible.');
+  if (fillWhite) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
+  return { canvas, ctx };
+}
+
+export function disposeLoadedDocument(doc: LoadedDocument): void {
+  if (doc.objectUrl) URL.revokeObjectURL(doc.objectUrl);
+  if (doc.pdfBytes) doc.pdfBytes.fill(0);
   const entry = pdfProxyCache.get(doc.id);
   if (entry) {
     void entry.loadingTask.destroy();
@@ -106,91 +107,53 @@ export function disposeLoadedDocument(doc: LoadedDocument): void {
 }
 
 export async function loadDocumentFile(file: File): Promise<LoadedDocument> {
+  validateIncomingFile(file);
   const id = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-
   if (isPdfFile(file)) {
-    const buffer = await file.arrayBuffer();
-    const pdfBytes = new Uint8Array(buffer);
+    const pdfBytes = new Uint8Array(await file.arrayBuffer());
     const proxy = await getPdfProxy(id, pdfBytes);
-
-    return {
-      id,
-      file,
-      name: file.name,
-      kind: 'pdf',
-      mimeType: 'application/pdf',
-      pageCount: proxy.numPages,
-      pdfBytes,
-    };
+    if (proxy.numPages > MAX_PDF_PAGES) {
+      const entry = pdfProxyCache.get(id);
+      if (entry) {
+        void entry.loadingTask.destroy();
+        pdfProxyCache.delete(id);
+      }
+      pdfBytes.fill(0);
+      throw new Error(`Ce PDF dépasse la limite de ${MAX_PDF_PAGES} pages.`);
+    }
+    return { id, name: file.name, kind: 'pdf', mimeType: 'application/pdf', pageCount: proxy.numPages, pdfBytes };
   }
-
   const { img, objectUrl, mimeType } = await decodeImageFile(file);
-  return {
-    id,
-    file,
-    name: file.name,
-    kind: 'image',
-    mimeType,
-    pageCount: 1,
-    image: img,
-    imageWidth: img.naturalWidth,
-    imageHeight: img.naturalHeight,
-    objectUrl,
-  };
+  return { id, name: file.name, kind: 'image', mimeType, pageCount: 1, image: img, objectUrl };
 }
 
-export interface RenderedPdfPage {
-  canvas: HTMLCanvasElement;
-  pageWidthPt: number;
-  pageHeightPt: number;
+export function computeSafeScale(width: number, height: number, targetScale: number, maxDimension: number): number {
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  const largest = Math.max(safeW, safeH);
+  const scaleByDim = largest * targetScale > maxDimension ? maxDimension / largest : targetScale;
+  const scaleByArea = Math.sqrt(MAX_CANVAS_PIXELS / (safeW * safeH));
+  return Math.max(0.01, Math.min(scaleByDim, scaleByArea));
 }
 
-/**
- * Rend une page PDF sur un canvas hors-écran avec fond blanc.
- * Plafonne la dimension maximale pour rester stable sur iPhone/iOS Safari.
- */
+export function renderImageToCanvas(img: HTMLImageElement, maxDimension: number, fillWhite = false) {
+  const scale = computeSafeScale(img.naturalWidth, img.naturalHeight, 1, maxDimension);
+  const { canvas, ctx } = createCanvas(img.naturalWidth * scale, img.naturalHeight * scale, fillWhite);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
 export async function renderPdfPageToCanvas(
   docId: string,
   pdfBytes: Uint8Array,
   pageNumber: number,
-  options: { targetScale?: number; maxDimension?: number } = {},
-): Promise<RenderedPdfPage> {
-  const proxy = await getPdfProxy(docId, pdfBytes);
-  const page = await proxy.getPage(pageNumber);
-
+  { targetScale = 2.0, maxDimension = 2400 } = {},
+) {
+  const page = await (await getPdfProxy(docId, pdfBytes)).getPage(pageNumber);
   const baseViewport = page.getViewport({ scale: 1 });
-  const targetScale = options.targetScale ?? 2.0;
-  const maxDim = options.maxDimension ?? 2400;
-
-  const largestBaseSide = Math.max(baseViewport.width, baseViewport.height);
-  const clampedScale =
-    largestBaseSide * targetScale > maxDim
-      ? maxDim / largestBaseSide
-      : targetScale;
-
-  const viewport = page.getViewport({ scale: Math.max(0.5, clampedScale) });
-
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(viewport.width));
-  canvas.height = Math.max(1, Math.round(viewport.height));
-
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Contexte Canvas 2D indisponible.');
-  }
-
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  await page.render({
-    canvasContext: ctx,
-    canvas,
-    viewport,
-  }).promise;
-
-  return {
-    canvas,
-    pageWidthPt: baseViewport.width,
-    pageHeightPt: baseViewport.height,
-  };
+  const clampedScale = computeSafeScale(baseViewport.width, baseViewport.height, targetScale, maxDimension);
+  const viewport = page.getViewport({ scale: clampedScale });
+  const { canvas, ctx } = createCanvas(viewport.width, viewport.height, true);
+  await page.render({ canvasContext: ctx, canvas, viewport }).promise;
+  return { canvas, pageWidthPt: baseViewport.width, pageHeightPt: baseViewport.height };
 }

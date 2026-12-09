@@ -1,74 +1,75 @@
 import { useState } from 'react';
-import {
-  Calendar,
-  ChevronDown,
-  ChevronUp,
-  RotateCcw,
-  ShieldCheck,
-  Sliders,
-  Sparkles,
-  Type,
-  X,
-} from 'lucide-react';
-import {
-  COLOR_SWATCHES,
-  DEFAULT_SETTINGS,
-  TEXT_PRESETS,
-  type LoadedDocument,
-  type WatermarkSettings,
-} from '../types';
+import { Calendar, ChevronDown, ChevronUp, RotateCcw, ShieldCheck, Sliders, Sparkles, Type, X } from 'lucide-react';
+import { COLOR_SWATCHES, DEFAULT_SETTINGS, TEXT_PRESETS, type LoadedDocument, type WatermarkSettings } from '../types';
 import { formatFrenchDate } from '../engine/watermark';
 
-interface ControlsPanelProps {
-  settings: WatermarkSettings;
-  onChange: (next: WatermarkSettings) => void;
-  onReset: () => void;
-  activeDoc: LoadedDocument;
+const FONT_WEIGHTS = [['normal', 'Fin'], ['semibold', 'Moyen'], ['bold', 'Gras']] as const;
+const EXPORT_FORMATS = [['auto', 'Auto'], ['pdf', 'PDF'], ['jpeg', 'JPG'], ['png', 'PNG'], ['webp', 'WebP']] as const;
+
+const APPEARANCE_SLIDERS = [
+  { id: 'slider-opacity', label: 'Opacité', key: 'opacity', min: 0.06, max: 0.8, step: 0.01, fmt: (v: number) => `${Math.round(v * 100)} %` },
+  { id: 'slider-angle', label: 'Inclinaison', key: 'angle', min: -60, max: 60, step: 1, fmt: (v: number) => `${v}°`, round: true },
+  { id: 'slider-size', label: 'Taille du texte', key: 'fontScale', min: 0.55, max: 2.0, step: 0.05, fmt: (v: number) => `${Math.round(v * 100)} %` },
+  { id: 'slider-spacing', label: 'Espacement des lignes', key: 'spacing', min: 1.8, max: 5.5, step: 0.1, fmt: (v: number) => `${v.toFixed(1)}×` },
+] as const;
+
+function RangeField({
+  id, label, display, min, max, step, value, onChange,
+}: {
+  id: string; label: string; display: string; min: number; max: number; step: number; value: number; onChange: (v: number) => void;
+}) {
+  return (
+    <div className="field-group">
+      <div className="field-label-row">
+        <label htmlFor={id}>{label}</label>
+        <span className="field-value">{display}</span>
+      </div>
+      <input id={id} type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(parseFloat(e.target.value))} />
+    </div>
+  );
+}
+
+function Segmented<T extends string>({
+  options, value, onChange, extraClass = '',
+}: {
+  options: ReadonlyArray<readonly [T, string]>; value: T; onChange: (v: T) => void; extraClass?: string;
+}) {
+  return (
+    <div className={`segmented ${extraClass}`.trim()}>
+      {options.map(([opt, label]) => (
+        <button key={opt} type="button" className={`segmented-btn ${value === opt ? 'is-active' : ''}`} onClick={() => onChange(opt)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 export function ControlsPanel({
-  settings,
-  onChange,
-  onReset,
-  activeDoc,
-}: ControlsPanelProps) {
+  settings, onChange, onReset, activeDoc,
+}: {
+  settings: WatermarkSettings; onChange: (next: WatermarkSettings) => void; onReset: () => void; activeDoc: LoadedDocument;
+}) {
   const [showAdvanced, setShowAdvanced] = useState(true);
-  const todayLabel = formatFrenchDate();
-
-  const update = <K extends keyof WatermarkSettings>(
-    key: K,
-    value: WatermarkSettings[K],
-  ) => {
+  const update = <K extends keyof WatermarkSettings>(key: K, value: WatermarkSettings[K]) =>
     onChange({ ...settings, [key]: value });
-  };
 
-  const isExportPdf =
-    settings.exportFormat === 'pdf' ||
-    (settings.exportFormat === 'auto' && activeDoc.kind === 'pdf');
-
+  const isExportPdf = settings.exportFormat === 'pdf' || (settings.exportFormat === 'auto' && activeDoc.kind === 'pdf');
   const usesCompressionQuality =
     settings.exportFormat === 'jpeg' ||
     settings.exportFormat === 'webp' ||
-    (settings.exportFormat === 'auto' &&
-      activeDoc.kind === 'image' &&
-      activeDoc.mimeType !== 'image/png') ||
+    (settings.exportFormat === 'auto' && activeDoc.kind === 'image' && activeDoc.mimeType !== 'image/png') ||
     (isExportPdf && (activeDoc.kind === 'image' || settings.flattenPdf));
 
   return (
     <aside className="controls-panel" aria-label="Réglages du filigrane">
-      {/* Section 1 : Texte & Présets */}
       <section className="panel-card">
         <div className="panel-header">
           <div className="panel-title">
             <Type size={16} />
             <h2>Texte du filigrane</h2>
           </div>
-          <button
-            type="button"
-            className="btn-link"
-            onClick={onReset}
-            title="Revenir aux réglages par défaut"
-          >
+          <button type="button" className="btn-link" onClick={onReset} title="Revenir aux réglages par défaut">
             <RotateCcw size={13} />
             <span>Réinitialiser</span>
           </button>
@@ -85,23 +86,23 @@ export function ControlsPanel({
             maxLength={120}
           />
           {settings.text && (
-            <button
-              type="button"
-              className="input-clear"
-              onClick={() => update('text', '')}
-              aria-label="Effacer le texte"
-            >
+            <button type="button" className="input-clear" onClick={() => update('text', '')} aria-label="Effacer le texte">
               <X size={15} />
             </button>
           )}
         </div>
 
+        {!settings.text.trim() && (
+          <p className="subtle-footnote" role="alert">
+            Saisissez un texte de filigrane avant d’exporter (l’export sans filigrane est bloqué par sécurité).
+          </p>
+        )}
+
         <label className="toggle-row">
           <span className="toggle-label">
             <Calendar size={15} className="muted-icon" />
             <span>
-              Ajouter la date du jour{' '}
-              <span className="muted-pill">{todayLabel}</span>
+              Ajouter la date du jour <span className="muted-pill">{formatFrenchDate()}</span>
             </span>
           </span>
           <input
@@ -118,24 +119,20 @@ export function ControlsPanel({
             <span>Modèles rapides</span>
           </div>
           <div className="presets-grid">
-            {TEXT_PRESETS.map((preset) => {
-              const active = settings.text.trim() === preset.text;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className={`chip ${active ? 'is-active' : ''}`}
-                  onClick={() => update('text', preset.text)}
-                >
-                  {preset.label}
-                </button>
-              );
-            })}
+            {TEXT_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className={`chip ${settings.text.trim() === preset.text ? 'is-active' : ''}`}
+                onClick={() => update('text', preset.text)}
+              >
+                {preset.label}
+              </button>
+            ))}
           </div>
         </div>
       </section>
 
-      {/* Section 2 : Apparence */}
       <section className="panel-card">
         <button
           type="button"
@@ -152,143 +149,54 @@ export function ControlsPanel({
 
         {showAdvanced && (
           <div className="panel-body">
-            {/* Couleur */}
             <div className="field-group">
               <div className="field-label-row">
                 <label htmlFor="watermark-color-picker">Couleur</label>
                 <span className="field-value">{settings.color.toUpperCase()}</span>
               </div>
               <div className="color-row">
-                {COLOR_SWATCHES.map((swatch) => {
-                  const selected =
-                    settings.color.toLowerCase() === swatch.hex.toLowerCase();
-                  return (
-                    <button
-                      key={swatch.hex}
-                      type="button"
-                      className={`color-swatch ${selected ? 'is-selected' : ''}`}
-                      style={{ backgroundColor: swatch.hex }}
-                      onClick={() => update('color', swatch.hex)}
-                      title={swatch.label}
-                      aria-label={swatch.label}
-                    />
-                  );
-                })}
-                <label className="color-custom" title="Couleur personnalisée">
-                  <input
-                    id="watermark-color-picker"
-                    type="color"
-                    value={settings.color}
-                    onChange={(e) => update('color', e.target.value)}
+                {COLOR_SWATCHES.map((swatch) => (
+                  <button
+                    key={swatch.hex}
+                    type="button"
+                    className={`color-swatch ${settings.color.toLowerCase() === swatch.hex.toLowerCase() ? 'is-selected' : ''}`}
+                    data-swatch={swatch.hex}
+                    onClick={() => update('color', swatch.hex)}
+                    title={swatch.label}
+                    aria-label={swatch.label}
                   />
+                ))}
+                <label className="color-custom" title="Couleur personnalisée">
+                  <input id="watermark-color-picker" type="color" value={settings.color} onChange={(e) => update('color', e.target.value)} />
                   <span>Autre</span>
                 </label>
               </div>
             </div>
 
-            {/* Opacité */}
-            <div className="field-group">
-              <div className="field-label-row">
-                <label htmlFor="slider-opacity">Opacité</label>
-                <span className="field-value">
-                  {Math.round(settings.opacity * 100)} %
-                </span>
-              </div>
-              <input
-                id="slider-opacity"
-                type="range"
-                min={0.06}
-                max={0.8}
-                step={0.01}
-                value={settings.opacity}
-                onChange={(e) => update('opacity', parseFloat(e.target.value))}
+            {APPEARANCE_SLIDERS.map((s) => (
+              <RangeField
+                key={s.id}
+                id={s.id}
+                label={s.label}
+                display={s.fmt(settings[s.key])}
+                min={s.min}
+                max={s.max}
+                step={s.step}
+                value={settings[s.key]}
+                onChange={(v) => update(s.key, 'round' in s ? Math.round(v) : v)}
               />
-            </div>
+            ))}
 
-            {/* Inclinaison */}
-            <div className="field-group">
-              <div className="field-label-row">
-                <label htmlFor="slider-angle">Inclinaison</label>
-                <span className="field-value">{settings.angle}°</span>
-              </div>
-              <input
-                id="slider-angle"
-                type="range"
-                min={-60}
-                max={60}
-                step={1}
-                value={settings.angle}
-                onChange={(e) => update('angle', parseInt(e.target.value, 10))}
-              />
-            </div>
-
-            {/* Taille */}
-            <div className="field-group">
-              <div className="field-label-row">
-                <label htmlFor="slider-size">Taille du texte</label>
-                <span className="field-value">
-                  {Math.round(settings.fontScale * 100)} %
-                </span>
-              </div>
-              <input
-                id="slider-size"
-                type="range"
-                min={0.55}
-                max={2.0}
-                step={0.05}
-                value={settings.fontScale}
-                onChange={(e) => update('fontScale', parseFloat(e.target.value))}
-              />
-            </div>
-
-            {/* Espacement */}
-            <div className="field-group">
-              <div className="field-label-row">
-                <label htmlFor="slider-spacing">Espacement des lignes</label>
-                <span className="field-value">{settings.spacing.toFixed(1)}×</span>
-              </div>
-              <input
-                id="slider-spacing"
-                type="range"
-                min={1.8}
-                max={5.5}
-                step={0.1}
-                value={settings.spacing}
-                onChange={(e) => update('spacing', parseFloat(e.target.value))}
-              />
-            </div>
-
-            {/* Graisse */}
             <div className="field-group">
               <div className="field-label-row">
                 <span>Épaisseur</span>
               </div>
-              <div className="segmented">
-                {(
-                  [
-                    ['normal', 'Fin'],
-                    ['semibold', 'Moyen'],
-                    ['bold', 'Gras'],
-                  ] as const
-                ).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className={`segmented-btn ${
-                      settings.fontWeight === value ? 'is-active' : ''
-                    }`}
-                    onClick={() => update('fontWeight', value)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <Segmented options={FONT_WEIGHTS} value={settings.fontWeight} onChange={(v) => update('fontWeight', v)} />
             </div>
           </div>
         )}
       </section>
 
-      {/* Section 3 : Format & Sécurité */}
       <section className="panel-card">
         <div className="panel-header">
           <div className="panel-title">
@@ -302,68 +210,44 @@ export function ControlsPanel({
             <div className="field-label-row">
               <span>Format de sortie</span>
             </div>
-            <div className="segmented segmented-5">
-              {(
-                [
-                  ['auto', 'Auto'],
-                  ['pdf', 'PDF'],
-                  ['jpeg', 'JPG'],
-                  ['png', 'PNG'],
-                  ['webp', 'WebP'],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={`segmented-btn ${
-                    settings.exportFormat === value ? 'is-active' : ''
-                  }`}
-                  onClick={() => update('exportFormat', value)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <Segmented options={EXPORT_FORMATS} value={settings.exportFormat} onChange={(v) => update('exportFormat', v)} extraClass="segmented-5" />
           </div>
 
           {isExportPdf && activeDoc.kind === 'pdf' && (
-            <label className="toggle-row toggle-row-card">
-              <div className="toggle-text-col">
-                <span className="toggle-title">
-                  Aplatir le PDF (anti-suppression)
-                </span>
-                <span className="toggle-hint">
-                  Fusionne le filigrane dans l’image des pages pour qu’il ne puisse
-                  pas être retiré avec un éditeur PDF.
-                </span>
-              </div>
-              <input
-                type="checkbox"
-                className="switch-input"
-                checked={settings.flattenPdf}
-                onChange={(e) => update('flattenPdf', e.target.checked)}
-              />
-            </label>
+            <>
+              <label className="toggle-row toggle-row-card">
+                <div className="toggle-text-col">
+                  <span className="toggle-title">Aplatir le PDF (anti-suppression)</span>
+                  <span className="toggle-hint">
+                    Fusionne le filigrane dans l’image des pages pour qu’il ne puisse pas être retiré avec un éditeur PDF.
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  className="switch-input"
+                  checked={settings.flattenPdf}
+                  onChange={(e) => update('flattenPdf', e.target.checked)}
+                />
+              </label>
+              {!settings.flattenPdf && (
+                <p className="subtle-footnote" role="alert">
+                  Attention : sans aplatissement, le filigrane peut être retiré avec un éditeur PDF.
+                </p>
+              )}
+            </>
           )}
 
           {usesCompressionQuality && (
-            <div className="field-group">
-              <div className="field-label-row">
-                <label htmlFor="slider-quality">Qualité d'image</label>
-                <span className="field-value">
-                  {Math.round(settings.jpegQuality * 100)} %
-                </span>
-              </div>
-              <input
-                id="slider-quality"
-                type="range"
-                min={0.65}
-                max={0.98}
-                step={0.01}
-                value={settings.jpegQuality}
-                onChange={(e) => update('jpegQuality', parseFloat(e.target.value))}
-              />
-            </div>
+            <RangeField
+              id="slider-quality"
+              label="Qualité d'image"
+              display={`${Math.round(settings.jpegQuality * 100)} %`}
+              min={0.65}
+              max={0.98}
+              step={0.01}
+              value={settings.jpegQuality}
+              onChange={(v) => update('jpegQuality', v)}
+            />
           )}
 
           {settings.text === DEFAULT_SETTINGS.text &&

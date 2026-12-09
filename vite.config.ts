@@ -6,14 +6,15 @@ import { VitePWA } from 'vite-plugin-pwa';
 const PRODUCTION_CSP = [
   "default-src 'none'",
   "script-src 'self' 'wasm-unsafe-eval'",
-  "style-src 'self' 'unsafe-inline'",
+  "style-src 'self'",
   "img-src 'self' blob: data:",
   "connect-src 'self' blob: data:",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
   "font-src 'self'",
+  "frame-src 'none'",
   "object-src 'none'",
-  "base-uri 'self'",
+  "base-uri 'none'",
   "form-action 'none'",
 ].join('; ');
 
@@ -68,7 +69,7 @@ export default defineConfig({
       },
       workbox: {
         // Inclure le worker PDF.js et les chunks WASM/JS pour un fonctionnement 100 % hors-ligne
-        globPatterns: ['**/*.{js,mjs,css,html,ico,png,svg,woff2}'],
+        globPatterns: ['**/*.{js,mjs,css,html,ico,png,svg,woff2,wasm}'],
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
       },
     }),
